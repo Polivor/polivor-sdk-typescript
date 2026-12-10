@@ -383,11 +383,70 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /v1/identity-providers/{id}/client-secret:
+    post:
+      tags: [identity]
+      operationId: replaceIdentityProviderClientSecret
+      summary: OpenID Connect only. Replaces the client secret of the provider in place, for example before it expires; people, domains and sessions are unchanged. One evidence row, without the secret.
+      x-roles: [admin]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [client_secret]
+              properties:
+                client_secret: { type: string, minLength: 1, maxLength: 512 }
+                client_secret_expires_on: { type: string, format: date, description: Optional. The day the new secret stops working; the admins are warned before it. }
+      responses:
+        '200':
+          description: Replaced
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdentityProvider' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/identity-providers/{id}/saml-metadata:
+    post:
+      tags: [identity]
+      operationId: refreshIdentityProviderSamlMetadata
+      summary: SAML only. Replaces the provider's metadata in place, for example with a new signing certificate. The entity id must stay the same; a different one is a new provider. One evidence row.
+      x-roles: [admin]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                saml_metadata: { type: string, maxLength: 262144 }
+                saml_metadata_url: { type: string, maxLength: 2048 }
+      responses:
+        '200':
+          description: Refreshed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdentityProvider' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/identity-providers/{id}/disable:
     post:
       tags: [identity]
       operationId: disableIdentityProvider
-      summary: Stops sign-ins through this provider and ends the console sessions of the people who signed in through it. Idempotent; one evidence row.
+      summary: Stops sign-ins through this provider. Its domains go to another active provider that lists them. Console sessions of its issuer end unless another active provider has the same issuer. Idempotent; one evidence row.
       x-roles: [admin]
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -836,6 +895,7 @@ paths:
       tags: [beneficiary]
       operationId: createBeneficiary
       x-roles: [admin]
+      description: "In a sandbox the beneficiary is entered at once (201). In production a new beneficiary is a proposal that a second person with Approve beneficiary approves in the console (202); it is paid only once approved."
       requestBody:
         required: true
         content:
@@ -847,6 +907,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Beneficiary' }
+        '202':
+          description: Proposed; waiting for a second person's approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeProposed' }
         '400': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
@@ -944,6 +1009,7 @@ paths:
       parameters:
         - { name: from_seq, in: query, schema: { type: integer, minimum: 0 } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+        - { name: chain_id, in: query, description: 'The chain to read: a legal entity id, or the tenant id (the default) for tenant events', schema: { $ref: '#/components/schemas/Uuid' } }
       responses:
         '200':
           description: Evidence rows in sequence order
@@ -964,7 +1030,8 @@ paths:
       parameters:
         - { name: from_seq, in: query, schema: { type: integer, minimum: 0 } }
         - { name: to_seq, in: query, schema: { type: integer, minimum: 0 } }
-      description: At most 10000 rows per export (422 RANGE_TOO_LARGE otherwise).
+        - { name: chain_id, in: query, description: 'The chain to read: a legal entity id, or the tenant id (the default) for tenant events', schema: { $ref: '#/components/schemas/Uuid' } }
+      description: "At most 10000 rows per export (422 RANGE_TOO_LARGE otherwise). A bundle covers one chain, a legal entity's or the tenant chain."
       responses:
         '200':
           description: Export bundle
@@ -974,6 +1041,23 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/evidence/chains:
+    get:
+      tags: [evidence]
+      operationId: listEvidenceChains
+      summary: The evidence chains of the tenant - one per legal entity and one for tenant events
+      x-roles: [admin]
+      responses:
+        '200':
+          description: Chains with their newest sequence number
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/EvidenceChain' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
 
   /.well-known/jwks.json:
     get:
@@ -1212,12 +1296,28 @@ components:
 
     Beneficiary_Ref:
       type: object
-      description: Unknown fields are ignored. Everything decisive about the beneficiary is computed by Polivor from the allowlist and the IBAN.
-      required: [id, iban]
+      description: Unknown fields are ignored. Everything decisive about the beneficiary is computed by Polivor from the beneficiary list of the agent's legal entity and the account named, an IBAN or an account of another scheme.
+      required: [id]
+      anyOf:
+        - required: [iban]
+        - required: [account]
       properties:
         id: { type: string, minLength: 1, maxLength: 100 }
         iban: { type: string, minLength: 1, maxLength: 42 }
+        account: { $ref: '#/components/schemas/Account' }
         country: { type: string, description: Accepted for compatibility and never used }
+    Account:
+      type: object
+      description: "A bank account by scheme: IBAN (iban, bic optional), GB_SORT_CODE (sort_code, account_number), SWIFT_LOCAL (bic, account_number, bank_name, bank_address optional). Only the scheme's fields are read; the format and check digits are checked, not whether the account exists."
+      required: [scheme]
+      properties:
+        scheme: { type: string, enum: [IBAN, GB_SORT_CODE, SWIFT_LOCAL] }
+        iban: { type: string, maxLength: 42 }
+        bic: { type: string, maxLength: 11 }
+        sort_code: { type: string, maxLength: 8 }
+        account_number: { type: string, maxLength: 34 }
+        bank_name: { type: string, maxLength: 140 }
+        bank_address: { type: string, maxLength: 140 }
     Action:
       type: object
       description: Unknown fields are ignored and never influence the decision.
@@ -1229,6 +1329,7 @@ components:
         debtor_account: { type: string, minLength: 15, maxLength: 42 }
         payment_type: { type: string, enum: [SEPA_CT, SEPA_INST] }
         beneficiary: { $ref: '#/components/schemas/Beneficiary_Ref' }
+        fx_rate: { type: string, maxLength: 24, pattern: '^[0-9]{1,12}(\.[0-9]{1,10})?$', description: "For a payment in another currency than the legal entity's: the rate the agent expects to pay, as units of the payment currency for one unit of the base currency. It can only make the check stricter: the larger amount counts, and a rate far from the reference sends the payment to a person." }
         reference: { type: string, minLength: 1, maxLength: 140 }
     Signals:
       type: object
@@ -1317,7 +1418,8 @@ components:
           required: [id, seq]
           properties:
             id: { $ref: '#/components/schemas/Uuid' }
-            seq: { type: integer, minimum: 1 }
+            seq: { type: integer, minimum: 1, description: The row's place in its chain }
+            chain_id: { $ref: '#/components/schemas/Uuid', description: "The legal entity whose evidence chain holds the decision (absent on decisions recorded before chains per legal entity: the tenant chain)" }
         authorization:
           $ref: '#/components/schemas/AuthorizationArtifact'
 
@@ -1408,6 +1510,7 @@ components:
         issuer: { type: string, maxLength: 2048, description: OIDC only. The issuer URL; its /.well-known/openid-configuration must answer. }
         client_id: { type: string, minLength: 1, maxLength: 200, description: OIDC only. }
         client_secret: { type: string, minLength: 1, maxLength: 512, description: OIDC only. }
+        client_secret_expires_on: { type: string, format: date, description: "OpenID Connect only, optional. The day the client secret stops working, if it does (Microsoft Entra secrets do). The admins are told 30 and 7 days before. For SAML the earliest signing certificate date is read from the metadata." }
         saml_metadata: { type: string, maxLength: 262144, description: SAML only. The identity provider's metadata XML. Give this or saml_metadata_url. }
         saml_metadata_url: { type: string, maxLength: 2048, description: SAML only. An https URL that serves the identity provider's metadata. }
         domains:
@@ -1416,6 +1519,7 @@ components:
           maxItems: 10
           items: { type: string, maxLength: 253 }
         require_mfa: { type: boolean, description: Refuse a sign-in that does not show multi-factor authentication (amr for OpenID Connect, the authentication context for SAML). }
+        require_confirmed_email: { type: boolean, description: "OpenID Connect only. Refuse a sign-in whose token does not say email_verified is true. Off by default: a missing claim is accepted and an explicit false is refused. Always on for a provider shared by many organisations (Google accounts, Microsoft common, organizations or consumers) unless a required claim is set." }
         required_claim:
           type: object
           additionalProperties: false
@@ -1426,7 +1530,7 @@ components:
             value: { type: string, minLength: 1 }
     IdentityProvider:
       type: object
-      required: [id, name, issuer, require_mfa, status, domains, protocol]
+      required: [id, name, issuer, require_mfa, require_confirmed_email, status, domains, protocol, warnings]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         protocol: { type: string, enum: [OIDC, SAML] }
@@ -1442,12 +1546,23 @@ components:
             assertion_consumer_url: { type: string }
             metadata_url: { type: string }
         require_mfa: { type: boolean }
+        require_confirmed_email: { type: boolean }
+        credential_expires_at: { type: [string, 'null'], format: date-time, description: When the client secret (as the admin gave it) or the earliest SAML signing certificate expires; null when not known. }
+        warnings:
+          type: array
+          description: What the provider's own description says about the settings chosen, for example that it does not list the email claim. Only on the response that creates the provider; never blocking.
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code: { type: string }
+              message: { type: string }
         required_claim:
           type: object
           properties:
             name: { type: string }
             value: { type: string }
-        status: { type: string, enum: [ACTIVE, DISABLED] }
+        status: { type: string, enum: [PENDING, ACTIVE, DISABLED], description: "A new provider is PENDING: it routes nobody until an admin signs in once through it as a test, which makes it ACTIVE." }
         domains:
           type: array
           items:
@@ -1573,6 +1688,12 @@ components:
         iban: { type: string, minLength: 15, maxLength: 42 }
         country: { $ref: '#/components/schemas/Country' }
         status: { type: string, enum: [APPROVED, BLOCKED] }
+    ChangeProposed:
+      type: object
+      required: [change_request_id, status]
+      properties:
+        change_request_id: { $ref: '#/components/schemas/Uuid' }
+        status: { const: PENDING }
     Beneficiary:
       type: object
       required: [id, external_id, name, iban, country, status]
@@ -1580,9 +1701,9 @@ components:
         id: { $ref: '#/components/schemas/Uuid' }
         external_id: { type: string }
         name: { type: string }
-        iban: { $ref: '#/components/schemas/Iban' }
+        iban: { oneOf: [ { $ref: '#/components/schemas/Iban' }, { type: 'null' } ], description: 'The first IBAN account; null when the beneficiary has accounts of other schemes only' }
         country: { $ref: '#/components/schemas/Country' }
-        status: { type: string, enum: [APPROVED, BLOCKED] }
+        status: { type: string, enum: [PROPOSED, APPROVED, BLOCKED, REJECTED] }
 
     TemplateParams:
       type: object
@@ -1632,8 +1753,9 @@ components:
 
     EvidenceRow:
       type: object
-      required: [seq, event_type, subject_id, payload, prev_hash, hash, jws, key_version, created_at]
+      required: [chain_id, seq, event_type, subject_id, payload, prev_hash, hash, jws, key_version, created_at]
       properties:
+        chain_id: { $ref: '#/components/schemas/Uuid', description: 'The legal entity whose chain holds the row, or the tenant id for the tenant chain' }
         seq: { type: integer, minimum: 1 }
         event_type: { type: string }
         subject_id: { $ref: '#/components/schemas/Uuid' }
@@ -1643,16 +1765,24 @@ components:
         jws: { type: string }
         key_version: { type: integer }
         created_at: { type: string, format: date-time }
+    EvidenceChain:
+      type: object
+      required: [chain_id, legal_entity_id, last_seq]
+      properties:
+        chain_id: { $ref: '#/components/schemas/Uuid' }
+        legal_entity_id: { oneOf: [ { $ref: '#/components/schemas/Uuid' }, { type: 'null' } ], description: 'Null for the tenant chain' }
+        last_seq: { type: integer, minimum: 0 }
     EvidenceBundle:
       type: object
       description: |
         Everything needed to verify a range of evidence offline (cli/verify or the console verifier): rows with canonical payloads, hashes and
         signatures, all public keys, and the authorization artifacts issued for the decisions in the range. A range that does not start at
         row 1 verifies internally; its first row's prev_hash is the anchor to compare with the previous row you hold.
-      required: [format, tenant_id, exported_at, from_seq, to_seq, rows, jwks, authorizations]
+      required: [format, tenant_id, chain_id, exported_at, from_seq, to_seq, rows, jwks, authorizations]
       properties:
         format: { const: polivor.evidence-bundle/v1 }
         tenant_id: { $ref: '#/components/schemas/Uuid' }
+        chain_id: { $ref: '#/components/schemas/Uuid', description: 'The chain the rows belong to; a bundle without it (exported before chains per legal entity) is the tenant chain' }
         exported_at: { type: string, format: date-time }
         from_seq: { type: integer, minimum: 0 }
         to_seq: { type: integer, minimum: 0 }
