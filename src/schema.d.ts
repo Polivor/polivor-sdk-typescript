@@ -261,6 +261,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/identity-providers/{id}/client-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** OpenID Connect only. Replaces the client secret of the provider in place, for example before it expires; people, domains and sessions are unchanged. One evidence row, without the secret. */
+        post: operations["replaceIdentityProviderClientSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/identity-providers/{id}/saml-metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** SAML only. Replaces the provider's metadata in place, for example with a new signing certificate. The entity id must stay the same; a different one is a new provider. One evidence row. */
+        post: operations["refreshIdentityProviderSamlMetadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/identity-providers/{id}/disable": {
         parameters: {
             query?: never;
@@ -270,7 +304,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stops sign-ins through this provider and ends the console sessions of the people who signed in through it. Idempotent; one evidence row. */
+        /** Stops sign-ins through this provider. Its domains go to another active provider that lists them. Console sessions of its issuer end unless another active provider has the same issuer. Idempotent; one evidence row. */
         post: operations["disableIdentityProvider"];
         delete?: never;
         options?: never;
@@ -560,6 +594,7 @@ export interface paths {
         };
         get: operations["listBeneficiaries"];
         put?: never;
+        /** @description In a sandbox the beneficiary is entered at once (201). In production a new beneficiary is a proposal that a second person with Approve beneficiary approves in the console (202); it is paid only once approved. */
         post: operations["createBeneficiary"];
         delete?: never;
         options?: never;
@@ -642,9 +677,26 @@ export interface paths {
         };
         /**
          * Bundle for a range - rows, JWS, chain hashes and JWKS - verifiable offline
-         * @description At most 10000 rows per export (422 RANGE_TOO_LARGE otherwise).
+         * @description At most 10000 rows per export (422 RANGE_TOO_LARGE otherwise). A bundle covers one chain, a legal entity's or the tenant chain.
          */
         get: operations["exportEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/evidence/chains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The evidence chains of the tenant - one per legal entity and one for tenant events */
+        get: operations["listEvidenceChains"];
         put?: never;
         post?: never;
         delete?: never;
@@ -826,12 +878,24 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @description Unknown fields are ignored. Everything decisive about the beneficiary is computed by Polivor from the allowlist and the IBAN. */
+        /** @description Unknown fields are ignored. Everything decisive about the beneficiary is computed by Polivor from the beneficiary list of the agent's legal entity and the account named, an IBAN or an account of another scheme. */
         Beneficiary_Ref: {
             id: string;
-            iban: string;
+            iban?: string;
+            account?: components["schemas"]["Account"];
             /** @description Accepted for compatibility and never used */
             country?: string;
+        } | unknown | unknown;
+        /** @description A bank account by scheme: IBAN (iban, bic optional), GB_SORT_CODE (sort_code, account_number), SWIFT_LOCAL (bic, account_number, bank_name, bank_address optional). Only the scheme's fields are read; the format and check digits are checked, not whether the account exists. */
+        Account: {
+            /** @enum {string} */
+            scheme: "IBAN" | "GB_SORT_CODE" | "SWIFT_LOCAL";
+            iban?: string;
+            bic?: string;
+            sort_code?: string;
+            account_number?: string;
+            bank_name?: string;
+            bank_address?: string;
         };
         /** @description Unknown fields are ignored and never influence the decision. */
         Action: {
@@ -843,6 +907,8 @@ export interface components {
             /** @enum {string} */
             payment_type: "SEPA_CT" | "SEPA_INST";
             beneficiary: components["schemas"]["Beneficiary_Ref"];
+            /** @description For a payment in another currency than the legal entity's: the rate the agent expects to pay, as units of the payment currency for one unit of the base currency. It can only make the check stricter: the larger amount counts, and a rate far from the reference sends the payment to a person. */
+            fx_rate?: string;
             reference: string;
         };
         /** @description Agent-supplied; may only be used in forbid rules (signals tighten, never loosen). Unknown fields are ignored. */
@@ -907,7 +973,10 @@ export interface components {
             };
             evidence: {
                 id: components["schemas"]["Uuid"];
+                /** @description The row's place in its chain */
                 seq: number;
+                /** @description The legal entity whose evidence chain holds the decision (absent on decisions recorded before chains per legal entity: the tenant chain) */
+                chain_id?: components["schemas"]["Uuid"];
             };
             authorization?: components["schemas"]["AuthorizationArtifact"];
         };
@@ -987,6 +1056,11 @@ export interface components {
             client_id?: string;
             /** @description OIDC only. */
             client_secret?: string;
+            /**
+             * Format: date
+             * @description OpenID Connect only, optional. The day the client secret stops working, if it does (Microsoft Entra secrets do). The admins are told 30 and 7 days before. For SAML the earliest signing certificate date is read from the metadata.
+             */
+            client_secret_expires_on?: string;
             /** @description SAML only. The identity provider's metadata XML. Give this or saml_metadata_url. */
             saml_metadata?: string;
             /** @description SAML only. An https URL that serves the identity provider's metadata. */
@@ -994,6 +1068,8 @@ export interface components {
             domains: string[];
             /** @description Refuse a sign-in that does not show multi-factor authentication (amr for OpenID Connect */
             require_mfa?: boolean;
+            /** @description OpenID Connect only. Refuse a sign-in whose token does not say email_verified is true. Off by default: a missing claim is accepted and an explicit false is refused. Always on for a provider shared by many organisations (Google accounts, Microsoft common, organizations or consumers) unless a required claim is set. */
+            require_confirmed_email?: boolean;
             /** @description A claim (OpenID Connect) or attribute (SAML) the sign-in must carry, for example tid for a Microsoft Entra tenant or hd for a Google Workspace domain. */
             required_claim?: {
                 name: string;
@@ -1016,12 +1092,26 @@ export interface components {
                 metadata_url: string;
             };
             require_mfa: boolean;
+            require_confirmed_email: boolean;
+            /**
+             * Format: date-time
+             * @description When the client secret (as the admin gave it) or the earliest SAML signing certificate expires; null when not known.
+             */
+            credential_expires_at?: string | null;
+            /** @description What the provider's own description says about the settings chosen, for example that it does not list the email claim. Only on the response that creates the provider; never blocking. */
+            warnings: {
+                code: string;
+                message: string;
+            }[];
             required_claim?: {
                 name?: string;
                 value?: string;
             };
-            /** @enum {string} */
-            status: "ACTIVE" | "DISABLED";
+            /**
+             * @description A new provider is PENDING: it routes nobody until an admin signs in once through it as a test, which makes it ACTIVE.
+             * @enum {string}
+             */
+            status: "PENDING" | "ACTIVE" | "DISABLED";
             domains: {
                 domain: string;
                 verified: boolean;
@@ -1141,14 +1231,20 @@ export interface components {
             /** @enum {string} */
             status?: "APPROVED" | "BLOCKED";
         };
+        ChangeProposed: {
+            change_request_id: components["schemas"]["Uuid"];
+            /** @constant */
+            status: "PENDING";
+        };
         Beneficiary: {
             id: components["schemas"]["Uuid"];
             external_id: string;
             name: string;
-            iban: components["schemas"]["Iban"];
+            /** @description The first IBAN account; null when the beneficiary has accounts of other schemes only */
+            iban: components["schemas"]["Iban"] | null;
             country: components["schemas"]["Country"];
             /** @enum {string} */
-            status: "APPROVED" | "BLOCKED";
+            status: "PROPOSED" | "APPROVED" | "BLOCKED" | "REJECTED";
         };
         /**
          * @description Which rules the generated Cedar contains. The mandate's own limits, scope and threshold are facts in the Cedar context;
@@ -1212,6 +1308,8 @@ export interface components {
             published_at?: string | null;
         };
         EvidenceRow: {
+            /** @description The legal entity whose chain holds the row, or the tenant id for the tenant chain */
+            chain_id: components["schemas"]["Uuid"];
             seq: number;
             event_type: string;
             subject_id: components["schemas"]["Uuid"];
@@ -1228,6 +1326,12 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        EvidenceChain: {
+            chain_id: components["schemas"]["Uuid"];
+            /** @description Null for the tenant chain */
+            legal_entity_id: components["schemas"]["Uuid"] | null;
+            last_seq: number;
+        };
         /**
          * @description Everything needed to verify a range of evidence offline (cli/verify or the console verifier): rows with canonical payloads, hashes and
          *     signatures, all public keys, and the authorization artifacts issued for the decisions in the range. A range that does not start at
@@ -1237,6 +1341,8 @@ export interface components {
             /** @constant */
             format: "polivor.evidence-bundle/v1";
             tenant_id: components["schemas"]["Uuid"];
+            /** @description The chain the rows belong to; a bundle without it (exported before chains per legal entity) is the tenant chain */
+            chain_id: components["schemas"]["Uuid"];
             /** Format: date-time */
             exported_at: string;
             from_seq: number;
@@ -1798,6 +1904,78 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    replaceIdentityProviderClientSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    client_secret: string;
+                    /**
+                     * Format: date
+                     * @description Optional. The day the new secret stops working; the admins are warned before it.
+                     */
+                    client_secret_expires_on?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Replaced */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    refreshIdentityProviderSamlMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    saml_metadata?: string;
+                    saml_metadata_url?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Refreshed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     disableIdentityProvider: {
@@ -2384,6 +2562,15 @@ export interface operations {
                     "application/json": components["schemas"]["Beneficiary"];
                 };
             };
+            /** @description Proposed; waiting for a second person's approval */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeProposed"];
+                };
+            };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
@@ -2504,6 +2691,8 @@ export interface operations {
             query?: {
                 from_seq?: number;
                 limit?: number;
+                /** @description The chain to read: a legal entity id, or the tenant id (the default) for tenant events */
+                chain_id?: components["schemas"]["Uuid"];
             };
             header?: never;
             path?: never;
@@ -2529,6 +2718,8 @@ export interface operations {
             query?: {
                 from_seq?: number;
                 to_seq?: number;
+                /** @description The chain to read: a legal entity id, or the tenant id (the default) for tenant events */
+                chain_id?: components["schemas"]["Uuid"];
             };
             header?: never;
             path?: never;
@@ -2548,6 +2739,28 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+        };
+    };
+    listEvidenceChains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chains with their newest sequence number */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceChain"][];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
         };
     };
     getJwks: {
