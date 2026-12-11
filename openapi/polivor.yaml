@@ -485,7 +485,7 @@ paths:
     post:
       tags: [identity]
       operationId: changeUserRole
-      summary: Takes effect on the user's next request; one evidence row. The last active admin cannot be demoted (409 LAST_ADMIN_USER).
+      summary: "In a sandbox, or by the Master, takes effect on the user's next request; one evidence row. In production anyone else's change is a proposal a second person with Approve access approves (202). The last active admin cannot be demoted (409 LAST_ADMIN_USER)."
       x-roles: [admin]
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -500,6 +500,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '202':
+          description: Proposed; it takes effect once a second person approves it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeProposed' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -1485,20 +1490,24 @@ components:
       required: [person_id, role]
       properties:
         person_id: { $ref: '#/components/schemas/Uuid' }
-        role: { type: string, enum: [VIEWER, APPROVER, ADMIN] }
+        role: { $ref: '#/components/schemas/TenantRole' }
     UserRole:
       type: object
       additionalProperties: false
       required: [role]
       properties:
-        role: { type: string, enum: [VIEWER, APPROVER, ADMIN], description: 'VIEWER reads; APPROVER also approves mandate versions; ADMIN does everything' }
+        role: { $ref: '#/components/schemas/TenantRole' }
+    TenantRole:
+      type: string
+      enum: [VIEWER, APPROVER, ADMIN]
+      description: 'A user''s role in the tenant: VIEWER reads; APPROVER also approves mandate versions; ADMIN does everything. Named once so generated clients get one type for it.'
     User:
       type: object
       required: [id, person_id, role, status]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         person_id: { $ref: '#/components/schemas/Uuid' }
-        role: { type: string, enum: [VIEWER, APPROVER, ADMIN] }
+        role: { $ref: '#/components/schemas/TenantRole' }
         status: { type: string, enum: [INVITED, ACTIVE, DEACTIVATED] }
     IdentityProviderCreate:
       type: object
