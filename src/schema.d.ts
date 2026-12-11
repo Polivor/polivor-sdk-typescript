@@ -338,7 +338,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Takes effect on the user's next request; one evidence row. The last active admin cannot be demoted (409 LAST_ADMIN_USER). */
+        /** In a sandbox, or by the Master, takes effect on the user's next request; one evidence row. In production anyone else's change is a proposal a second person with Approve access approves (202). The last active admin cannot be demoted (409 LAST_ADMIN_USER). */
         post: operations["changeUserRole"];
         delete?: never;
         options?: never;
@@ -1025,21 +1025,20 @@ export interface components {
         };
         UserInvite: {
             person_id: components["schemas"]["Uuid"];
-            /** @enum {string} */
-            role: "VIEWER" | "APPROVER" | "ADMIN";
+            role: components["schemas"]["TenantRole"];
         };
         UserRole: {
-            /**
-             * @description VIEWER reads; APPROVER also approves mandate versions; ADMIN does everything
-             * @enum {string}
-             */
-            role: "VIEWER" | "APPROVER" | "ADMIN";
+            role: components["schemas"]["TenantRole"];
         };
+        /**
+         * @description A user's role in the tenant: VIEWER reads; APPROVER also approves mandate versions; ADMIN does everything. Named once so generated clients get one type for it.
+         * @enum {string}
+         */
+        TenantRole: "VIEWER" | "APPROVER" | "ADMIN";
         User: {
             id: components["schemas"]["Uuid"];
             person_id: components["schemas"]["Uuid"];
-            /** @enum {string} */
-            role: "VIEWER" | "APPROVER" | "ADMIN";
+            role: components["schemas"]["TenantRole"];
             /** @enum {string} */
             status: "INVITED" | "ACTIVE" | "DEACTIVATED";
         };
@@ -2052,6 +2051,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description Proposed; it takes effect once a second person approves it */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeProposed"];
                 };
             };
             400: components["responses"]["Problem"];
