@@ -144,6 +144,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/principals/{id}/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Above this amount, in the legal entity's base currency, a payment is approved only after the approver signs in again through the company's identity provider with multi-factor. Null: off. */
+        get: operations["getStepUpAmount"];
+        /** Sets or clears the amount. In production a key may only make it stricter (switch it on or lower it); raising or clearing it is done by an administrator in the console (403). */
+        put: operations["setStepUpAmount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/persons": {
         parameters: {
             query?: never;
@@ -174,7 +192,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Writes a new version of the person's details; earlier versions stay. In production a change of name or title of an agent's owner needs the ownership approved again: after a name change the agent keeps running for 7 days, after a title change it is suspended until re-approved. An email change is logged only. */
+        patch: operations["updatePerson"];
         trace?: never;
     };
     "/v1/persons/{id}/erase": {
@@ -338,7 +357,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Takes effect on the user's next request; one evidence row. The last active admin cannot be demoted (409 LAST_ADMIN_USER). */
+        /** In a sandbox, or by the Master, takes effect on the user's next request; one evidence row. In production anyone else's change is a proposal a second person with Approve access approves (202). The last active admin cannot be demoted (409 LAST_ADMIN_USER). */
         post: operations["changeUserRole"];
         delete?: never;
         options?: never;
@@ -389,6 +408,7 @@ export interface paths {
         };
         get: operations["listAgents"];
         put?: never;
+        /** Registers an agent. In a sandbox it is active at once. In production the named owner, an active user, accepts it in the console and a holder of Approve ownership approves it; until then its status is PENDING_ACCEPTANCE or PENDING_OWNERSHIP_APPROVAL and every request is denied. */
         post: operations["createAgent"];
         delete?: never;
         options?: never;
@@ -405,7 +425,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Hands the agent to another person of the directory. One evidence row; a suspension is not lifted by it. */
+        /** Hands the agent to another person. In a sandbox at once. In production the new owner, an active user, accepts and a holder of Approve ownership approves (202); the current owner stays accountable until then. The agent keeps running for a 7-day grace period, or stops at once with suspend_now. A draft agent is submitted again to the person named. */
         post: operations["changeAgentOwner"];
         delete?: never;
         options?: never;
@@ -439,8 +459,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Lifts a suspension; the same mandate version applies again */
+        /** Lifts a suspension; the same mandate version applies again. In a sandbox at once. In production it is a proposal a holder of an approval right approves in the console (202). */
         post: operations["liftAgentSuspension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retires the agent for good: its mandate version in force is revoked and it never acts again; its records are kept. In a sandbox at once. In production a person requests it in the console, the agent is suspended at once, and a different holder of an approval right confirms it; through the API this answers 403. */
+        post: operations["retireAgent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -561,6 +598,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Puts the latest version in force. In a sandbox at once. In production it is a proposal: the version goes into force once a second person with Approve mandate, whose approval limit covers every limit of the version, approves it in the console (202). */
         post: operations["activateMandate"];
         delete?: never;
         options?: never;
@@ -627,7 +665,7 @@ export interface paths {
         };
         get: operations["listPolicies"];
         put?: never;
-        /** Create a DRAFT policy version from template parameters or raw Cedar; validated against the Cedar schema */
+        /** Create a DRAFT policy version from template parameters or, in a sandbox, raw Cedar; validated against the Cedar schema. In production raw Cedar answers 403. */
         post: operations["createPolicy"];
         delete?: never;
         options?: never;
@@ -1023,23 +1061,39 @@ export interface components {
             country: components["schemas"]["Country"];
             lei?: string;
         };
+        StepUpAmount: {
+            legal_entity_id: components["schemas"]["Uuid"];
+            /**
+             * Format: int64
+             * @description Integer minor units in the base currency; null: off
+             */
+            threshold_minor?: number | null;
+            /** @description The legal entity's base currency */
+            currency: string;
+        };
+        StepUpAmountUpdate: {
+            /**
+             * Format: int64
+             * @description Integer minor units in the base currency; null or absent switches it off
+             */
+            threshold_minor?: number | null;
+        };
         UserInvite: {
             person_id: components["schemas"]["Uuid"];
-            /** @enum {string} */
-            role: "VIEWER" | "APPROVER" | "ADMIN";
+            role: components["schemas"]["TenantRole"];
         };
         UserRole: {
-            /**
-             * @description VIEWER reads; APPROVER also approves mandate versions; ADMIN does everything
-             * @enum {string}
-             */
-            role: "VIEWER" | "APPROVER" | "ADMIN";
+            role: components["schemas"]["TenantRole"];
         };
+        /**
+         * @description A user's role in the tenant: VIEWER reads; APPROVER also approves mandate versions; ADMIN does everything. Named once so generated clients get one type for it.
+         * @enum {string}
+         */
+        TenantRole: "VIEWER" | "APPROVER" | "ADMIN";
         User: {
             id: components["schemas"]["Uuid"];
             person_id: components["schemas"]["Uuid"];
-            /** @enum {string} */
-            role: "VIEWER" | "APPROVER" | "ADMIN";
+            role: components["schemas"]["TenantRole"];
             /** @enum {string} */
             status: "INVITED" | "ACTIVE" | "DEACTIVATED";
         };
@@ -1147,7 +1201,7 @@ export interface components {
             principal_id: components["schemas"]["Uuid"];
             owner_person_id: components["schemas"]["Uuid"];
             /** @enum {string} */
-            status: "ACTIVE" | "SUSPENDED" | "RETIRED";
+            status: "DRAFT" | "PENDING_ACCEPTANCE" | "PENDING_OWNERSHIP_APPROVAL" | "ACTIVE" | "SUSPENDED" | "RETIRED" | "ARCHIVED";
             /** @description Shown once, on agent creation only */
             agent_key?: string;
         };
@@ -1223,6 +1277,11 @@ export interface components {
              * @enum {string}
              */
             status: "APPROVED" | "BLOCKED";
+            /**
+             * Format: uuid
+             * @description The legal entity whose list the beneficiary joins: each legal entity approves its own payees. Without it, the first legal entity of the tenant.
+             */
+            legal_entity_id?: string;
         };
         BeneficiaryUpdate: {
             name?: string;
@@ -1230,6 +1289,12 @@ export interface components {
             country?: components["schemas"]["Country"];
             /** @enum {string} */
             status?: "APPROVED" | "BLOCKED";
+        };
+        OwnershipRequested: {
+            request_id: components["schemas"]["Uuid"];
+            /** @enum {string} */
+            status: "PENDING_ACCEPTANCE" | "PENDING_OWNERSHIP_APPROVAL";
+            agent: components["schemas"]["Agent"];
         };
         ChangeProposed: {
             change_request_id: components["schemas"]["Uuid"];
@@ -1654,6 +1719,62 @@ export interface operations {
             422: components["responses"]["Problem"];
         };
     };
+    getStepUpAmount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The amount in force */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpAmount"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    setStepUpAmount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpAmountUpdate"];
+            };
+        };
+        responses: {
+            /** @description Set; one evidence record */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpAmount"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
     listPersons: {
         parameters: {
             query?: never;
@@ -1727,6 +1848,37 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    updatePerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonCreate"];
+            };
+        };
+        responses: {
+            /** @description The person, at its new version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Person"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     erasePerson: {
@@ -2054,6 +2206,15 @@ export interface operations {
                     "application/json": components["schemas"]["User"];
                 };
             };
+            /** @description Proposed; it takes effect once a second person approves it */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeProposed"];
+                };
+            };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
@@ -2178,11 +2339,13 @@ export interface operations {
             content: {
                 "application/json": {
                     owner_person_id: components["schemas"]["Uuid"];
+                    /** @description Production: suspend the agent until the new owner is approved, instead of the grace period */
+                    suspend_now?: boolean;
                 };
             };
         };
         responses: {
-            /** @description The agent with its new owner */
+            /** @description The agent with its new owner (a sandbox) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2191,10 +2354,20 @@ export interface operations {
                     "application/json": components["schemas"]["Agent"];
                 };
             };
+            /** @description Requested; the new owner accepts, then a second person approves */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipRequested"];
+                };
+            };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
         };
     };
@@ -2243,10 +2416,44 @@ export interface operations {
                     "application/json": components["schemas"]["Agent"];
                 };
             };
+            /** @description Proposed; the agent stays suspended until a second person approves */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeProposed"];
+                };
+            };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+        };
+    };
+    retireAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retired */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
     listMandates: {
@@ -2490,6 +2697,15 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["MandateOk"];
+            /** @description Proposed; the version goes into force once a second person approves it */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeProposed"];
+                };
+            };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
