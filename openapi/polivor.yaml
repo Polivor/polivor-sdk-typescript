@@ -210,6 +210,46 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+  /v1/principals/{id}/step-up:
+    get:
+      tags: [identity]
+      operationId: getStepUpAmount
+      summary: "Above this amount, in the legal entity's base currency, a payment is approved only after the approver signs in again through the company's identity provider with multi-factor. Null: off."
+      x-roles: [admin]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The amount in force
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepUpAmount' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [identity]
+      operationId: setStepUpAmount
+      summary: "Sets or clears the amount. In production a key may only make it stricter (switch it on or lower it); raising or clearing it is done by an administrator in the console (403)."
+      x-roles: [admin]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StepUpAmountUpdate' }
+      responses:
+        '200':
+          description: Set; one evidence record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepUpAmount' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/persons:
     get:
       tags: [identity]
@@ -261,6 +301,29 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [identity]
+      operationId: updatePerson
+      summary: "Writes a new version of the person's details; earlier versions stay. In production a change of name or title of an agent's owner needs the ownership approved again: after a name change the agent keeps running for 7 days, after a title change it is suspended until re-approved. An email change is logged only."
+      x-roles: [admin]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PersonCreate' }
+      responses:
+        '200':
+          description: The person, at its new version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Person' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/persons/{id}/erase:
     post:
       tags: [identity]
@@ -485,7 +548,7 @@ paths:
     post:
       tags: [identity]
       operationId: changeUserRole
-      summary: Takes effect on the user's next request; one evidence row. The last active admin cannot be demoted (409 LAST_ADMIN_USER).
+      summary: "In a sandbox, or by the Master, takes effect on the user's next request; one evidence row. In production anyone else's change is a proposal a second person with Approve access approves (202). The last active admin cannot be demoted (409 LAST_ADMIN_USER)."
       x-roles: [admin]
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -500,6 +563,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+        '202':
+          description: Proposed; it takes effect once a second person approves it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeProposed' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -563,6 +631,7 @@ paths:
     post:
       tags: [identity]
       operationId: createAgent
+      summary: "Registers an agent. In a sandbox it is active at once. In production the named owner, an active user, accepts it in the console and a holder of Approve ownership approves it; until then its status is PENDING_ACCEPTANCE or PENDING_OWNERSHIP_APPROVAL and every request is denied."
       x-roles: [admin]
       requestBody:
         required: true
@@ -583,7 +652,7 @@ paths:
     post:
       tags: [identity]
       operationId: changeAgentOwner
-      summary: Hands the agent to another person of the directory. One evidence row; a suspension is not lifted by it.
+      summary: "Hands the agent to another person. In a sandbox at once. In production the new owner, an active user, accepts and a holder of Approve ownership approves (202); the current owner stays accountable until then. The agent keeps running for a 7-day grace period, or stops at once with suspend_now. A draft agent is submitted again to the person named."
       x-roles: [admin]
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -597,12 +666,19 @@ paths:
               required: [owner_person_id]
               properties:
                 owner_person_id: { $ref: '#/components/schemas/Uuid' }
+                suspend_now: { type: boolean, description: 'Production: suspend the agent until the new owner is approved, instead of the grace period' }
       responses:
         '200':
-          description: The agent with its new owner
+          description: The agent with its new owner (a sandbox)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Agent' }
+        '202':
+          description: Requested; the new owner accepts, then a second person approves
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnershipRequested' }
+        '409': { $ref: '#/components/responses/Problem' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -629,7 +705,7 @@ paths:
     post:
       tags: [identity]
       operationId: liftAgentSuspension
-      summary: Lifts a suspension; the same mandate version applies again
+      summary: "Lifts a suspension; the same mandate version applies again. In a sandbox at once. In production it is a proposal a holder of an approval right approves in the console (202)."
       x-roles: [admin]
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -639,10 +715,33 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Agent' }
+        '202':
+          description: Proposed; the agent stays suspended until a second person approves
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeProposed' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+
+  /v1/agents/{id}/retire:
+    post:
+      tags: [identity]
+      operationId: retireAgent
+      summary: "Retires the agent for good: its mandate version in force is revoked and it never acts again; its records are kept. In a sandbox at once. In production a person requests it in the console, the agent is suspended at once, and a different holder of an approval right confirms it; through the API this answers 403."
+      x-roles: [admin]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Retired
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Agent' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
   /v1/mandates:
     get:
@@ -847,11 +946,17 @@ paths:
     post:
       tags: [mandate]
       operationId: activateMandate
+      summary: "Puts the latest version in force. In a sandbox at once. In production it is a proposal: the version goes into force once a second person with Approve mandate, whose approval limit covers every limit of the version, approves it in the console (202)."
       x-roles: [admin]
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
         '200': { $ref: '#/components/responses/MandateOk' }
+        '202':
+          description: Proposed; the version goes into force once a second person approves it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeProposed' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -960,7 +1065,7 @@ paths:
     post:
       tags: [policy]
       operationId: createPolicy
-      summary: Create a DRAFT policy version from template parameters or raw Cedar; validated against the Cedar schema
+      summary: "Create a DRAFT policy version from template parameters or, in a sandbox, raw Cedar; validated against the Cedar schema. In production raw Cedar answers 403."
       x-roles: [admin]
       requestBody:
         required: true
@@ -1479,26 +1584,43 @@ components:
         country: { $ref: '#/components/schemas/Country' }
         lei: { type: string, pattern: '^[A-Z0-9]{20}$' }
 
+    StepUpAmount:
+      type: object
+      required: [legal_entity_id, currency]
+      properties:
+        legal_entity_id: { $ref: '#/components/schemas/Uuid' }
+        threshold_minor: { type: [integer, 'null'], format: int64, minimum: 1, description: 'Integer minor units in the base currency; null: off' }
+        currency: { type: string, pattern: '^[A-Z]{3}$', description: "The legal entity's base currency" }
+
+    StepUpAmountUpdate:
+      type: object
+      properties:
+        threshold_minor: { type: [integer, 'null'], format: int64, minimum: 1, description: 'Integer minor units in the base currency; null or absent switches it off' }
+
     UserInvite:
       type: object
       additionalProperties: false
       required: [person_id, role]
       properties:
         person_id: { $ref: '#/components/schemas/Uuid' }
-        role: { type: string, enum: [VIEWER, APPROVER, ADMIN] }
+        role: { $ref: '#/components/schemas/TenantRole' }
     UserRole:
       type: object
       additionalProperties: false
       required: [role]
       properties:
-        role: { type: string, enum: [VIEWER, APPROVER, ADMIN], description: 'VIEWER reads; APPROVER also approves mandate versions; ADMIN does everything' }
+        role: { $ref: '#/components/schemas/TenantRole' }
+    TenantRole:
+      type: string
+      enum: [VIEWER, APPROVER, ADMIN]
+      description: 'A user''s role in the tenant: VIEWER reads; APPROVER also approves mandate versions; ADMIN does everything. Named once so generated clients get one type for it.'
     User:
       type: object
       required: [id, person_id, role, status]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         person_id: { $ref: '#/components/schemas/Uuid' }
-        role: { type: string, enum: [VIEWER, APPROVER, ADMIN] }
+        role: { $ref: '#/components/schemas/TenantRole' }
         status: { type: string, enum: [INVITED, ACTIVE, DEACTIVATED] }
     IdentityProviderCreate:
       type: object
@@ -1607,7 +1729,7 @@ components:
         name: { type: string }
         principal_id: { $ref: '#/components/schemas/Uuid' }
         owner_person_id: { $ref: '#/components/schemas/Uuid' }
-        status: { type: string, enum: [ACTIVE, SUSPENDED, RETIRED] }
+        status: { type: string, enum: [DRAFT, PENDING_ACCEPTANCE, PENDING_OWNERSHIP_APPROVAL, ACTIVE, SUSPENDED, RETIRED, ARCHIVED] }
         agent_key:
           type: string
           description: Shown once, on agent creation only
@@ -1653,7 +1775,9 @@ components:
         revoked: { type: boolean }
         valid_from: { type: string, format: date-time }
         valid_until: { type: string, format: date-time }
-        approver_person_id: { oneOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }] }
+        approver_person_id:
+          description: Who approved this version, by id in the person directory. The person who approved it in Approvals, or who activated it in a sandbox; for a version activated by a key or before this was recorded, the approver its body names.
+          oneOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
     Mandate:
       type: object
       required: [id, principal_id, agent_id, status, current_version, latest_version, version, revoked, source, body]
@@ -1679,6 +1803,7 @@ components:
         iban: { type: string, minLength: 15, maxLength: 42, description: Spaces and lowercase are accepted and normalised; the checksum is verified }
         country: { $ref: '#/components/schemas/Country' }
         status: { type: string, enum: [APPROVED, BLOCKED], default: APPROVED }
+        legal_entity_id: { type: string, format: uuid, description: "The legal entity whose list the beneficiary joins: each legal entity approves its own payees. Without it, the first legal entity of the tenant." }
     BeneficiaryUpdate:
       type: object
       additionalProperties: false
@@ -1688,6 +1813,13 @@ components:
         iban: { type: string, minLength: 15, maxLength: 42 }
         country: { $ref: '#/components/schemas/Country' }
         status: { type: string, enum: [APPROVED, BLOCKED] }
+    OwnershipRequested:
+      type: object
+      required: [request_id, status, agent]
+      properties:
+        request_id: { $ref: '#/components/schemas/Uuid' }
+        status: { type: string, enum: [PENDING_ACCEPTANCE, PENDING_OWNERSHIP_APPROVAL] }
+        agent: { $ref: '#/components/schemas/Agent' }
     ChangeProposed:
       type: object
       required: [change_request_id, status]
